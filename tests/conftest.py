@@ -91,3 +91,43 @@ def clean_pdf_bytes() -> bytes:
 @pytest.fixture()
 def flawed_pdf_bytes() -> bytes:
     return make_flawed_pdf_bytes()
+
+
+def make_multipage_pdf_bytes(num_pages: int = 3) -> bytes:
+    import fitz
+
+    doc = fitz.open()
+    for i in range(1, num_pages + 1):
+        page = doc.new_page()
+        page.insert_text(
+            (72, 72),
+            f"Sayfa {i} icerigi. Bu sayfa metin icerir. https://doi.org/10.1000/multipage.{i:03d}",
+            fontsize=11,
+        )
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+def make_scanned_pdf_bytes() -> bytes:
+    """Image-only PDF (no text layer): must be detected as scanned."""
+    import fitz
+
+    doc = fitz.open()
+    page = doc.new_page()
+    pix = fitz.Pixmap(fitz.csRGB, fitz.IRect(0, 0, 200, 200))
+    pix.clear_with(180)
+    page.insert_image(page.rect, pixmap=pix)
+    data = doc.tobytes()
+    doc.close()
+    return data
+
+
+@pytest.fixture()
+def multipage_pdf_bytes() -> bytes:
+    return make_multipage_pdf_bytes()
+
+
+@pytest.fixture()
+def scanned_pdf_bytes() -> bytes:
+    return make_scanned_pdf_bytes()
