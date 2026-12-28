@@ -39,7 +39,29 @@ def get_session_factory() -> sessionmaker[Session]:
 
 
 def init_db() -> None:
-    """Create all tables if they do not exist."""
+    """Create all tables if they do not exist, then apply safe migrations.
+
+    Migrations are additive only (nullable columns); existing data is
+    never deleted or rewritten. The database file is never recreated.
+    """
     from aip import models  # noqa: F401  (registers mappers)
 
-    models.Base.metadata.create_all(bind=get_engine())
+    engine = get_engine()
+    models.Base.metadata.create_all(bind=engine)
+    _apply_additive_migrations(engine)
+
+
+def _apply_additive_migrations(engine) -> None:
+    """Add missing nullable columns without touching existing rows."""
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    if "references" not in inspector.get_table_names():
+        return
+    columns = {col["name"] for col in inspector.get_columns("references")}
+    if "page_number" not in columns:
+        with engine.begin() as conn:
+            # "references" is a reserved SQL keyword; quote the identifier.
+            conn.execute(
+                text('ALTER TABLE "references" ADD COLUMN page_number INTEGER')
+            )

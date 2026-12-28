@@ -188,6 +188,9 @@ class Reference(Base):
     doi_verification_method: Mapped[str | None] = mapped_column(String(32), nullable=True)
     doi_verification_outcome: Mapped[str | None] = mapped_column(Text, nullable=True)
     parse_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Stage 4 (approved): source page where this entry starts, for evidence
+    # traceability. Nullable: unknown for legacy rows / unlocated entries.
+    page_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     review_status: Mapped[str] = mapped_column(
         String(32), nullable=False, default=ReviewStatus.AUTO_EXTRACTED.value
     )
