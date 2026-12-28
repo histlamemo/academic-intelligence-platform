@@ -26,7 +26,6 @@ steps run in one transaction; any exception rolls back the whole run
 
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -43,15 +42,34 @@ from aip.schemas import CategoryStats, Finding, Severity
 
 @dataclass
 class AuditResult:
+    """Unified result returned by run_audit (Milestone 5 aggregation).
+
+    Contains run/assessment scalars (backward compatible), the full
+    component outputs, coverage information, and non-fatal warnings.
+    Fatal component failures roll back and raise instead of returning
+    a partial result; only DOI network failures are non-fatal by design
+    (they surface as `not_checked` + coverage loss, not exceptions).
+    """
+
     run_id: int
     document_id: int
+    status: str
+    started_at: datetime | None
+    finished_at: datetime | None
     assessment_id: int | None
     total_score: float | None
     band: str | None
     evidence_status: str
     evidence_coverage: float | None
     finding_count: int
+    references: list[models.Reference] = field(default_factory=list)
+    citations: list[models.Citation] = field(default_factory=list)
+    doi_outcomes: list[verify.VerificationOutcome] = field(default_factory=list)
+    apa_findings: list[Finding] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
+    coverage_snapshot: dict = field(default_factory=dict)
     skipped_coverage: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
 
 
 def _finding_row(document_id: int, run_id: int, f: Finding) -> models.Finding:
@@ -357,17 +375,53 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
         run.finished_at = datetime.now(timezone.utc)
         session.commit()
 
+        warnings: list[str] = []
+        if not refs:
+            warnings.append("Kaynakça girişi çıkarılamadı.")
+        if not cites:
+            warnings.append("Metin içi atıf bulunamadı.")
+        if any(
+            o.status == models.DoiVerificationStatus.NOT_CHECKED.value
+            for o in outcomes.values()
+        ):
+            warnings.append(
+                "Bazı DOI kontrolleri ağ/servis hatası nedeniyle tamamlanamadı."
+            )
+        warnings.extend(coverage.skipped)
+
         return AuditResult(
             run_id=run.id,
             document_id=document_id,
+            status=run.status,
+            started_at=run.started_at,
+            finished_at=run.finished_at,
             assessment_id=assessment.id if assessment else None,
             total_score=result.total_score,
             band=result.band,
             evidence_status=result.evidence_status,
             evidence_coverage=result.evidence_coverage,
             finding_count=len(all_findings),
+            references=list(refs),
+            citations=list(cites),
+            doi_outcomes=list(outcomes.values()),
+            apa_findings=list(apa_findings),
+            findings=list(all_findings),
+            coverage_snapshot=dict(result.coverage_snapshot),
             skipped_coverage=list(coverage.skipped),
+            warnings=warnings,
         )
-    except Exception:
+    except Exception as exc:
+        # Roll back the whole run transaction, then record the failure
+        # in a fresh transaction so no run is lost or left 'running'.
         session.rollback()
+        failed = models.AnalysisRun(
+            document_id=document_id,
+            run_type="full_audit",
+            status="failed",
+            started_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(timezone.utc),
+            error=str(exc),
+        )
+        session.add(failed)
+        session.commit()
         raise

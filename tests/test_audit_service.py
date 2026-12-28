@@ -173,8 +173,12 @@ def test_transaction_rollback_on_failure(db_session, monkeypatch):
     monkeypatch.setattr(service.apa, "run_apa_audit", boom)
     with pytest.raises(RuntimeError):
         service.run_audit(db_session, doc.id)
-    # Nothing from the failed run persists (no partial findings/assessment)
-    assert db_session.query(AnalysisRun).count() == 0
+    # Milestone 5 contract: partial work rolls back, but the failure
+    # itself is recorded as a failed run (never left 'running').
+    runs = db_session.query(AnalysisRun).all()
+    assert len(runs) == 1
+    assert runs[0].status == "failed"
+    assert runs[0].finished_at is not None
     assert db_session.query(Finding).count() == 0
     assert db_session.query(RiskAssessment).count() == 0
 
