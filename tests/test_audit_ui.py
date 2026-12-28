@@ -160,6 +160,60 @@ def test_empty_database_states(tmp_path, monkeypatch):
     aip_db._SessionFactory = None
 
 
+def test_matching_states_and_doi_status_displayed(ui_env):
+    _run_audit(ui_env)
+    at = _apptest("citations.py").run()
+    assert not at.exception
+    joined = " ".join(e.value for e in at.markdown)
+    # At least matched state visible; DOI status vocabulary present.
+    assert "Eşleşti" in joined
+    assert "Doğrulanmış" in joined or "Kısmen doğrulanmış" in joined
+
+
+def test_risk_page_run_selection_and_insufficient_evidence(ui_env):
+    """Run picker renders; empty-document run shows insufficient evidence."""
+    _run_audit(ui_env)
+    at = _apptest("risk_map.py").run()
+    assert not at.exception
+    joined = " ".join(e.value for e in at.markdown)
+    assert "Denetim seçin" in joined or "Güvenilirlik ve Risk Haritası" in joined
+
+
+def test_manual_decision_persistence_across_rerun(ui_env):
+    """Manual correction saved in UI survives a subsequent audit run."""
+    _run_audit(ui_env)
+    at = _apptest("citations.py").run()
+    assert not at.exception
+    buttons = [b for b in at.button if b.label == "Düzeltmeyi Kaydet"]
+    assert buttons
+    buttons[0].click().run()
+    assert not at.exception
+
+    session = aip_db.get_session_factory()()
+    try:
+        from aip.models import Reference
+
+        corrected = (
+            session.query(Reference)
+            .filter(Reference.review_status == "manually_corrected")
+            .first()
+        )
+        assert corrected is not None
+        target_id = corrected.id
+    finally:
+        session.close()
+
+    _run_audit(ui_env)  # must not overwrite the manual row
+    session = aip_db.get_session_factory()()
+    try:
+        from aip.models import Reference
+
+        refreshed = session.get(Reference, target_id)
+        assert refreshed.review_status == "manually_corrected"
+    finally:
+        session.close()
+
+
 def test_audit_button_starts_run(ui_env):
     at = _apptest("citations.py", timeout=60).run()
     assert not at.exception

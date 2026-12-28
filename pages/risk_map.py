@@ -9,7 +9,7 @@ import streamlit as st
 from sqlalchemy import select
 
 from aip import models
-from pages._common import latest_assessment, pick_document, session_scope
+from pages._common import pick_document, pick_run, session_scope
 
 BAND_LABELS_TR = {
     "low": "Düşük",
@@ -56,9 +56,20 @@ def render() -> None:
         if document is None:
             return
 
-        assessment = latest_assessment(session, document.id)
-        if assessment is None:
+        run = pick_run(session, document.id, key="risk_run")
+        if run is None:
             st.info("Bu doküman için risk değerlendirmesi yok. Önce denetimi başlatın.")
+            return
+        assessment = session.scalar(
+            select(models.RiskAssessment)
+            .where(models.RiskAssessment.analysis_run_id == run.id)
+            .order_by(models.RiskAssessment.id.desc())
+        )
+        if assessment is None:
+            st.warning(
+                "Bu denetim için risk değerlendirmesi kaydedilmemiş "
+                "(örn. yetersiz kanıt nedeniyle puan üretilmemiş olabilir)."
+            )
             return
 
         band_label = BAND_LABELS_TR.get(assessment.band or "", "—")
@@ -110,6 +121,15 @@ def render() -> None:
                 )
                 if f.explanation:
                     st.caption(f.explanation)
+                if not f.included_in_score:
+                    st.caption(
+                        "Puan dışında: " + (f.exclusion_reason or "uygulanamadı")
+                    )
+                if f.coverage is not None and f.coverage < 0.6:
+                    st.caption(
+                        "Düşük kapsama: bu kategoride eksik kanıt var; "
+                        "bulgu yokluğu sorun yokluğu anlamına gelmez."
+                    )
 
         st.subheader("Dayanak Bulgular")
         findings = session.scalars(

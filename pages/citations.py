@@ -47,19 +47,22 @@ def render() -> None:
             return
 
         if st.button("Denetimi Başlat"):
-            try:
-                result = audit_service.run_audit(session, document.id)
-                st.success(
-                    f"Denetim tamamlandı: {result.finding_count} bulgu, "
-                    f"puan {result.total_score}"
-                )
-            except Exception:
-                session.rollback()
-                st.error(
-                    "Denetim tamamlanamadı. Hata denetim günlüğüne yazıldı; "
-                    "lütfen dokümanı kontrol edip tekrar deneyin."
-                )
-                return
+            with st.spinner("Denetim çalıştırılıyor…"):
+                try:
+                    result = audit_service.run_audit(session, document.id)
+                except Exception:
+                    session.rollback()
+                    st.error(
+                        "Denetim tamamlanamadı. Hata denetim kaydı olarak "
+                        "saklandı; lütfen dokümanı kontrol edip tekrar deneyin."
+                    )
+                    return
+            st.success(
+                f"Denetim tamamlandı: {result.finding_count} bulgu, "
+                f"puan {result.total_score}"
+            )
+            for warning in result.warnings:
+                st.warning(warning)
 
         st.subheader("Kaynakça Girişleri")
         refs = session.scalars(

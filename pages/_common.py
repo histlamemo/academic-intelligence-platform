@@ -53,6 +53,40 @@ def latest_run(session: Session, document_id: int) -> models.AnalysisRun | None:
     )
 
 
+def completed_runs(
+    session: Session, document_id: int
+) -> list[models.AnalysisRun]:
+    return session.scalars(
+        select(models.AnalysisRun)
+        .where(
+            models.AnalysisRun.document_id == document_id,
+            models.AnalysisRun.status == "complete",
+        )
+        .order_by(models.AnalysisRun.id.desc())
+    ).all()
+
+
+def pick_run(
+    session: Session, document_id: int, key: str
+) -> models.AnalysisRun | None:
+    """Run picker for APA/Risk pages: defaults to the latest run,
+    older completed runs remain selectable for comparison."""
+    runs = completed_runs(session, document_id)
+    if not runs:
+        return None
+    labels = {
+        r.id: f"Denetim #{r.id} — {r.finished_at.strftime('%d.%m.%Y %H:%M') if r.finished_at else 'tarihsiz'}"
+        for r in runs
+    }
+    chosen_id = st.selectbox(
+        "Denetim seçin",
+        list(labels.keys()),
+        format_func=lambda i: labels[i],
+        key=key,
+    )
+    return next(r for r in runs if r.id == chosen_id)
+
+
 def latest_assessment(
     session: Session, document_id: int
 ) -> models.RiskAssessment | None:

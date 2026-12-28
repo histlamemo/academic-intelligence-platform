@@ -8,7 +8,7 @@ import streamlit as st
 from sqlalchemy import select
 
 from aip import models
-from pages._common import latest_run, pick_document, session_scope
+from pages._common import pick_document, pick_run, session_scope
 
 SEVERITY_LABELS_TR = {
     "info": "Bilgi",
@@ -37,7 +37,7 @@ def render() -> None:
         if document is None:
             return
 
-        run = latest_run(session, document.id)
+        run = pick_run(session, document.id, key="apa_run")
         if run is None:
             st.info("Bu doküman için tamamlanmış denetim yok. Önce 'Atıf ve Kaynakça Denetimi' sayfasından denetimi başlatın.")
             return
@@ -62,26 +62,42 @@ def render() -> None:
             ).all()
         }
 
+        # Coverage: low-confidence references whose checks were skipped.
+        low_conf_refs = [
+            r for r in refs.values()
+            if r.parse_confidence is not None and r.parse_confidence < 0.6
+        ]
+        if low_conf_refs:
+            st.warning(
+                f"{len(low_conf_refs)} kaynakça girişinin çıkarım güveni düşük; "
+                "bu girişlerde APA kontrolleri uygulanmadı ve ihlal üretilmedi."
+            )
+
         if not findings:
             st.success("APA bulgusu yok.")
             return
 
         st.write(f"**{len(findings)} APA bulgusu** (denetim #{run.id})")
-        for f in findings:
-            label = CATEGORY_LABELS_TR.get(f.category, f.category)
-            sev = SEVERITY_LABELS_TR.get(f.severity, f.severity)
-            st.write(f"#### [{sev}] {label} — {f.explanation}")
-            st.write(f"- **Sayfa:** {f.page_number or '—'}")
-            st.write(f"- **Kanıt:** {f.evidence_text}")
-            if f.suggestion:
-                st.write(f"- **Öneri:** {f.suggestion}")
-            if f.reference_id and f.reference_id in refs:
-                target = refs[f.reference_id]
-                st.caption(
-                    "İlgili kaynakça girdisi: "
-                    f"{target.raw_text[:160]}"
-                )
-            st.divider()
+        for category in ("apa_reference_format", "apa_document_level"):
+            group = [f for f in findings if f.category == category]
+            if not group:
+                continue
+            label = CATEGORY_LABELS_TR.get(category, category)
+            st.subheader(f"{label} ({len(group)})")
+            for f in group:
+                sev = SEVERITY_LABELS_TR.get(f.severity, f.severity)
+                st.write(f"#### [{sev}] {f.explanation}")
+                st.write(f"- **Sayfa:** {f.page_number or '—'}")
+                st.write(f"- **Kanıt:** {f.evidence_text}")
+                if f.suggestion:
+                    st.write(f"- **Öneri:** {f.suggestion}")
+                if f.reference_id and f.reference_id in refs:
+                    target = refs[f.reference_id]
+                    st.caption(
+                        "İlgili kaynakça girdisi: "
+                        f"{target.raw_text[:160]}"
+                    )
+                st.divider()
     finally:
         session.close()
 
