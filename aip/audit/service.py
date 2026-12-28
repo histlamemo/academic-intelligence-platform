@@ -36,8 +36,11 @@ from aip import models
 from aip.audit import apa, citations, references as ref_module, verify
 from aip.config import SCORING_CONFIG
 from aip.findings import unit_key_for_citation, unit_key_for_reference
+from aip.logging_config import get_logger
 from aip.risk.scoring import CATEGORY_UNITS, compute_assessment
 from aip.schemas import CategoryStats, Finding, Severity
+
+logger = get_logger("aip.audit.service")
 
 
 @dataclass
@@ -265,6 +268,7 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
     session.add(run)
     try:
         session.flush()
+        logger.info("audit.run_started run_id=%s document_id=%s", run.id, document_id)
 
         # 1-2) references + citations (idempotent, manual-safe).
         # Use flush-only variants so the whole run stays atomic:
@@ -374,6 +378,13 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
         run.status = "complete"
         run.finished_at = datetime.now(timezone.utc)
         session.commit()
+        logger.info(
+            "audit.run_completed run_id=%s document_id=%s findings=%s score=%s",
+            run.id,
+            document_id,
+            len(all_findings),
+            result.total_score,
+        )
 
         warnings: list[str] = []
         if not refs:
@@ -413,6 +424,11 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
     except Exception as exc:
         # Roll back the whole run transaction, then record the failure
         # in a fresh transaction so no run is lost or left 'running'.
+        logger.error(
+            "audit.run_failed document_id=%s error_type=%s",
+            document_id,
+            type(exc).__name__,
+        )
         session.rollback()
         failed = models.AnalysisRun(
             document_id=document_id,

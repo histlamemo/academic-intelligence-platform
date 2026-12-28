@@ -196,12 +196,14 @@ def persist_citations(session: Session, document_id: int) -> int:
         select(models.Reference).where(models.Reference.document_id == document_id)
     ).all()
     extracted = extract_citations(pages)
-    existing = {
-        (c.cited_text, c.page_number): c
-        for c in session.scalars(
-            select(models.Citation).where(models.Citation.document_id == document_id)
-        ).all()
-    }
+    # Eager-load candidates to avoid lazy-load queries per citation (N+1).
+    existing_citations = session.scalars(
+        select(models.Citation)
+        .where(models.Citation.document_id == document_id)
+    ).all()
+    for _c in existing_citations:
+        _ = _c.candidates  # populate relationship in one pass
+    existing = {(c.cited_text, c.page_number): c for c in existing_citations}
 
     inserted = 0
     for item in extracted:

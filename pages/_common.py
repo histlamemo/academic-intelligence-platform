@@ -21,6 +21,22 @@ def session_scope() -> Session:
     return aip_db.get_session_factory()()
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
+def managed_session():
+    """Session context manager: always closes (rollback on error)."""
+    session = session_scope()
+    try:
+        yield session
+    except Exception:
+        session.rollback()
+        raise
+    finally:
+        session.close()
+
+
 def list_documents(session: Session) -> list[models.Document]:
     return session.scalars(
         select(models.Document).order_by(models.Document.uploaded_at.desc())

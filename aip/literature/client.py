@@ -15,6 +15,10 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+from aip.logging_config import get_logger
+
+logger = get_logger("aip.literature.client")
+
 USER_AGENT = "AkademikalZekaPlatformu/0.1 (local academic auditing)"
 TIMEOUT_SECONDS = 10
 MAX_ATTEMPTS = 3
@@ -63,13 +67,30 @@ def get_json(url: str, params: dict | None = None) -> dict:
                 raise LiteratureUnavailable("not_found") from exc
             if exc.code == 429 or 500 <= exc.code < 600:
                 last_reason = "rate_limited" if exc.code == 429 else "service_error"
+                logger.warning(
+                    "literature.retryable_http status=%s attempt=%s",
+                    exc.code,
+                    attempt,
+                )
                 if attempt < MAX_ATTEMPTS:
                     wait = _retry_after_seconds(exc.headers)
                     time.sleep(wait if wait is not None else float(2 ** (attempt - 1)))
                 continue
+            logger.warning("literature.bad_request status=%s", exc.code)
             raise LiteratureUnavailable("bad_request") from exc
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError, UnicodeDecodeError):
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+        ) as exc:
             last_reason = "network_error"
+            logger.warning(
+                "literature.network_error attempt=%s error=%s",
+                attempt,
+                type(exc).__name__,
+            )
             if attempt < MAX_ATTEMPTS:
                 time.sleep(float(2 ** (attempt - 1)))
             continue

@@ -10,9 +10,13 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from aip import config
+from aip.logging_config import get_logger
+
+logger = get_logger("aip.db")
 
 _engine = None
 _SessionFactory: sessionmaker[Session] | None = None
+_initialized_for_url: str | None = None
 
 
 def get_engine():
@@ -43,12 +47,21 @@ def init_db() -> None:
 
     Migrations are additive only (nullable columns); existing data is
     never deleted or rewritten. The database file is never recreated.
+    Idempotent per database URL: repeated calls for the same database
+    are cheap no-ops (avoids re-inspecting schema on every page load),
+    while a different database URL always initializes its own schema.
     """
+    global _initialized_for_url
+    url = config.database_url()
+    if _initialized_for_url == url:
+        return
     from aip import models  # noqa: F401  (registers mappers)
 
     engine = get_engine()
     models.Base.metadata.create_all(bind=engine)
     _apply_additive_migrations(engine)
+    _initialized_for_url = url
+    logger.info("db.initialized")
 
 
 def _apply_additive_migrations(engine) -> None:

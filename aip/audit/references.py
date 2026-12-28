@@ -113,6 +113,9 @@ def _split_entries(pages_lines, start_pi, start_li):
     return entries
 
 
+_APA_AUTHOR_START_RE = re.compile(r"^[A-ZÇĞİÖŞÜ][\wÇĞİÖŞÜçğıöşü'’.-]*\s*,\s*[A-ZÇĞİÖŞÜ]\.")
+
+
 def _looks_like_entry_start(line: str, current: list[str]) -> bool:
     """Heuristic: a year parenthesis near the start of the line starts
     a new entry when the previous entry is non-empty. First entry of
@@ -125,6 +128,16 @@ def _looks_like_entry_start(line: str, current: list[str]) -> bool:
     # Year should occur within roughly the first 120 characters
     # (author block precedes it in APA format).
     return match.start() <= 120
+
+
+def _looks_like_apa_entry_start(line: str) -> bool:
+    """Strong bibliography-entry signal: 'Surname, I.' at line start.
+
+    Required in the no-heading fallback so body prose that merely
+    contains an in-text citation like '(Smith, 2020)' is not turned
+    into a fabricated reference (found by e2e scenario 2).
+    """
+    return bool(_APA_AUTHOR_START_RE.match(line))
 
 
 def _looks_like_bare_year_start(line: str, current: list[str]) -> bool:
@@ -206,6 +219,10 @@ def extract_references(pages: list[tuple[int, str]]) -> list[ExtractedReference]
     results: list[ExtractedReference] = []
     for page_number, raw in raw_entries:
         if len(raw) < 10:  # fragment, not a real entry
+            continue
+        if not has_heading and not _looks_like_apa_entry_start(raw):
+            # No-heading fallback: body prose is not a bibliography.
+            # Only genuine APA-shaped entries are kept (low confidence).
             continue
         authors, year, title, doi = _extract_fields(raw)
         results.append(

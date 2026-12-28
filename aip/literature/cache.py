@@ -21,6 +21,9 @@ from sqlalchemy.orm import Session
 from aip import models
 from aip.doi import normalize_doi
 from aip.literature.schemas import LiteratureRecord
+from aip.logging_config import get_logger
+
+logger = get_logger("aip.literature.cache")
 
 STALE_AFTER_DAYS = 30
 
@@ -75,6 +78,7 @@ def upsert_record(session: Session, record: LiteratureRecord) -> models.Literatu
 def upsert_many(session: Session, records: list[LiteratureRecord]) -> list[models.LiteratureResult]:
     rows = [upsert_record(session, r) for r in records]
     session.commit()
+    logger.info("cache.upsert_many count=%s", len(rows))
     return rows
 
 

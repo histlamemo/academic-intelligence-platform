@@ -26,6 +26,47 @@ def database_url() -> str:
     return f"sqlite:///{DATABASE_PATH.as_posix()}"
 
 
+def validate_config() -> list[str]:
+    """Validate optional configuration; returns human-readable issues.
+
+    Empty list means the (optional-key) configuration is usable as-is.
+    Cross-checks the scoring config shape so a corrupted edit fails
+    fast instead of producing wrong scores later. Never returns
+    secret values.
+    """
+    issues: list[str] = []
+    cfg = SCORING_CONFIG
+    weights = cfg.get("weights") or {}
+    if not weights:
+        issues.append("SCORING_CONFIG.weights boş.")
+    expected = {
+        "doi_metadata_conflict",
+        "duplicate_reference",
+        "unmatched_citation",
+        "orphan_reference",
+        "doi_missing",
+        "doi_not_found_or_unverified",
+        "apa_reference_format",
+        "apa_document_level",
+    }
+    missing = expected - set(weights)
+    if missing:
+        issues.append(f"SCORING_CONFIG.weights eksik kategoriler: {sorted(missing)}")
+    for name, value in weights.items():
+        if not isinstance(value, (int, float)) or value < 0:
+            issues.append(f"Ağırlık geçersiz: {name}")
+    if cfg.get("min_references_n", 0) < 1:
+        issues.append("min_references_n en az 1 olmalı.")
+    low = cfg.get("min_coverage_low_confidence", 0)
+    high = cfg.get("min_coverage_normal_confidence", 0)
+    if not (0 < low <= high <= 1):
+        issues.append("Kapsama eşikleri (0,1] aralığında ve sıralı olmalı.")
+    mailto = crossref_mailto()
+    if mailto and "@" not in mailto:
+        issues.append("CROSSREF_MAILTO e-posta biçiminde görünmüyor.")
+    return issues
+
+
 def openalex_api_key() -> str | None:
     return os.environ.get("OPENALEX_API_KEY") or None
 
