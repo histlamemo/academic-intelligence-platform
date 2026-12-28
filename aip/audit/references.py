@@ -37,6 +37,12 @@ _HEADINGS = {
     "kaynaklar",
 }
 _YEAR_RE = re.compile(r"\(((?:19|20)\d\d|y\.y\.|t\.y\.|n\.d\.)\)")
+# Bare-year entry start (APA violation, but still a real entry boundary):
+# "Doe, J. 2020. Title..." — surname/initials, space, year, period.
+_BARE_YEAR_START_RE = re.compile(
+    r"^(?P<authors>.{3,80}?)\s+(?P<year>(?:19|20)\d\d)\.\s+(?P<rest>[A-ZÇĞİÖŞÜ])"
+)
+_BARE_YEAR_ANY_RE = re.compile(r"\s((?:19|20)\d\d)\.\s+[A-ZÇĞİÖŞÜ]")
 # Entry start: start-of-text, or the text right after ". " before an
 # author block followed by a year parenthesis (handled by splitting).
 _TITLE_END_RE = re.compile(r"\.\s+")
@@ -95,7 +101,7 @@ def _split_entries(pages_lines, start_pi, start_li):
         line_range = range(start_li + 1, len(lines)) if pi == start_pi else range(len(lines))
         for li in line_range:
             line = lines[li]
-            if _YEAR_RE.search(line) and _looks_like_entry_start(line, current):
+            if _looks_like_entry_start(line, current) or _looks_like_bare_year_start(line, current):
                 flush()
                 current = [line]
                 current_page = page_number
@@ -121,6 +127,15 @@ def _looks_like_entry_start(line: str, current: list[str]) -> bool:
     return match.start() <= 120
 
 
+def _looks_like_bare_year_start(line: str, current: list[str]) -> bool:
+    """A line beginning 'Surname, I. YYYY. Title' starts a new entry even
+    without parentheses (bare year). Without this, non-parenthesized
+    entries get glued onto the following entry and vanish from APA audit."""
+    if not current:
+        return True
+    return bool(_BARE_YEAR_START_RE.match(line)) or bool(_BARE_YEAR_ANY_RE.search(line))
+
+
 def _extract_fields(raw: str):
     authors = None
     year = None
@@ -128,6 +143,21 @@ def _extract_fields(raw: str):
     doi = None
 
     year_match = _YEAR_RE.search(raw)
+    if year_match is None:
+        bare = _BARE_YEAR_START_RE.match(raw)
+        if bare:
+            authors = bare.group("authors").rstrip(" .").strip() or None
+            year = int(bare.group("year"))
+            rest = raw[bare.end():].lstrip(" .")
+            title_match = _TITLE_END_RE.search(rest)
+            title = (rest[: title_match.start()].strip() or None) if title_match else (rest.strip() or None)
+            doi_match = _DOI_URL_RE.search(raw)
+            doi = normalize_doi(doi_match.group(0)) if doi_match else None
+            if doi is None:
+                from aip.doi import extract_dois
+                found = extract_dois(raw)
+                doi = found[0] if found else None
+            return authors, year, title, doi
     if year_match:
         authors = raw[: year_match.start()].rstrip(" .").strip() or None
         year_text = year_match.group(1)
