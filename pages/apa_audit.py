@@ -1,8 +1,93 @@
-"""Akademik Standart Denetimi sayfası (APA 7) — ilerleyen aşamada."""
+"""Akademik Standart Denetimi sayfası (Aşama 4, Adım 6).
+
+APA bulguları denetim servisinin ürettiği Finding kayıtlarından okunur;
+bu sayfa denetim mantığını yeniden uygulamaz.
+"""
 
 import streamlit as st
+from sqlalchemy import select
+
+from aip import models
+from pages._common import latest_run, pick_document, session_scope
+
+SEVERITY_LABELS_TR = {
+    "info": "Bilgi",
+    "low": "Düşük",
+    "medium": "Orta",
+    "high": "Yüksek",
+}
+
+CATEGORY_LABELS_TR = {
+    "apa_reference_format": "Kaynakça Biçimi",
+    "apa_document_level": "Doküman Düzeyi",
+}
 
 
 def render() -> None:
-    st.header("Akademik Standart Denetimi")
-    st.info("Henüz uygulanmadı (Aşama 4). APA 7 biçimlendirme bulguları bu sayfada listelenecektir.")
+    st.markdown("# Akademik Standart Denetimi")
+    st.caption(
+        "Bulgular deterministik APA 7 kurallarından üretilir. Düşük güvenle "
+        "çıkarılan alanlardan ihlal üretilmez; italik bilgisi PDF metninden "
+        "doğrulanamadığı için italik eksikliği iddia edilmez."
+    )
+
+    session = session_scope()
+    try:
+        document = pick_document(session, key="apa_document")
+        if document is None:
+            return
+
+        run = latest_run(session, document.id)
+        if run is None:
+            st.info("Bu doküman için tamamlanmış denetim yok. Önce 'Atıf ve Kaynakça Denetimi' sayfasından denetimi başlatın.")
+            return
+
+        findings = session.scalars(
+            select(models.Finding)
+            .where(
+                models.Finding.analysis_run_id == run.id,
+                models.Finding.category.in_(
+                    ["apa_reference_format", "apa_document_level"]
+                ),
+            )
+            .order_by(models.Finding.id)
+        ).all()
+
+        refs = {
+            r.id: r
+            for r in session.scalars(
+                select(models.Reference).where(
+                    models.Reference.document_id == document.id
+                )
+            ).all()
+        }
+
+        if not findings:
+            st.success("APA bulgusu yok.")
+            return
+
+        st.write(f"**{len(findings)} APA bulgusu** (denetim #{run.id})")
+        for f in findings:
+            label = CATEGORY_LABELS_TR.get(f.category, f.category)
+            sev = SEVERITY_LABELS_TR.get(f.severity, f.severity)
+            st.write(f"#### [{sev}] {label} — {f.explanation}")
+            st.write(f"- **Sayfa:** {f.page_number or '—'}")
+            st.write(f"- **Kanıt:** {f.evidence_text}")
+            if f.suggestion:
+                st.write(f"- **Öneri:** {f.suggestion}")
+            if f.reference_id and f.reference_id in refs:
+                target = refs[f.reference_id]
+                st.caption(
+                    "İlgili kaynakça girdisi: "
+                    f"{target.raw_text[:160]}"
+                )
+            st.divider()
+    finally:
+        session.close()
+
+
+# Entry point for direct script execution (streamlit run / AppTest).
+# In the multipage app, app.py invokes render() via st.Page instead;
+# the __main__ guard prevents double execution in that mode.
+if __name__ == "__main__":
+    render()
