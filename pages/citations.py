@@ -33,7 +33,7 @@ def _doi_label(ref: models.Reference) -> str:
 
 
 def render() -> None:
-    st.markdown("# Atıf ve Kaynakça Denetimi")
+    st.markdown("# Atıf ve Kaynakça")
     st.caption(
         "Denetim deterministiktir; DOI bilgileri yalnızca bibliyografik "
         "kayıtlar üzerinden doğrulanır. DOI bulunamaması kaynağın geçersiz "
@@ -57,11 +57,13 @@ def render() -> None:
                         "saklandı; lütfen dokümanı kontrol edip tekrar deneyin."
                     )
                     return
+            from pages._theme import fmt_score_of_100, humanize_skipped
+
             st.success(
                 f"Denetim tamamlandı: {result.finding_count} bulgu, "
-                f"puan {result.total_score}"
+                f"puan {fmt_score_of_100(result.total_score)}"
             )
-            for warning in result.warnings:
+            for warning in humanize_skipped(result.warnings):
                 st.warning(warning)
 
         st.subheader("Kaynakça Girişleri")
@@ -72,36 +74,48 @@ def render() -> None:
         ).all()
         if not refs:
             st.info("Bu doküman için kaynakça girişi çıkarılmadı. 'Denetimi Başlat' ile çıkarın.")
+        from aip.documents.extractor import repair_reference_text
+
         for ref in refs:
+            # Stored fields may predate extraction repair: repair on read
+            # for display and form defaults (manual edits still save as-is).
+            disp_authors = repair_reference_text(ref.authors)
+            disp_title = repair_reference_text(ref.title)
             low_conf = ref.parse_confidence is not None and ref.parse_confidence < 0.6
-            with st.expander(
-                f"{ref.authors or '—'} ({ref.year or '—'}) — {ref.title or 'başlıksız'}"
-            ):
-                st.write(f"**Yazarlar:** {ref.authors or '—'}")
-                st.write(f"**Yıl:** {ref.year or '—'}")
-                st.write(f"**Başlık:** {ref.title or '—'}")
-                st.write(f"**DOI:** {ref.doi_normalized or 'yok'}")
-                st.write(f"**Sayfa:** {ref.page_number or '—'}")
-                st.write(
-                    f"**Çıkarım güveni:** "
-                    f"{ref.parse_confidence if ref.parse_confidence is not None else '—'}"
-                    + (" (düşük — manuel inceleme önerilir)" if low_conf else "")
+            heading = (
+                f"{disp_authors or 'Yazarı çıkarılamadı'} "
+                f"({ref.year or 'yılı belirsiz'}) — "
+                f"{disp_title or 'Başlık çıkarılamadı — metni kontrol edin'}"
+            )
+            from pages._theme import status_badge
+
+            with st.expander(heading):
+                # Compact meta line (owner UAT): page + confidence only.
+                # The editable form below IS the field display — no repeats.
+                conf = ref.parse_confidence
+                meta_parts = [f"Sayfa {ref.page_number or '—'}"]
+                if conf is not None:
+                    meta_parts.append(
+                        f"Çıkarım güveni {conf:.2f}"
+                        + (" (düşük — inceleyin)" if low_conf else "")
+                    )
+                st.markdown(
+                    status_badge(ref.doi_verification_status, _doi_label(ref))
+                    + f' <span class="aip-muted">{" · ".join(meta_parts)} · '
+                    f"{REVIEW_LABELS_TR.get(ref.review_status, ref.review_status)}</span>",
+                    unsafe_allow_html=True,
                 )
-                st.write(
-                    f"**İnceleme durumu:** "
-                    f"{REVIEW_LABELS_TR.get(ref.review_status, ref.review_status)}"
-                )
-                st.write(f"**DOI durumu:** {_doi_label(ref)}")
                 if ref.doi_verification_outcome:
                     st.caption(ref.doi_verification_outcome)
-                st.caption(f"Orijinal çıkarılan metin: {ref.original_extracted_text}")
+                with st.expander("Orijinal çıkarılan metin"):
+                    st.caption(repair_reference_text(ref.original_extracted_text) or "")
 
                 if ref.review_status != models.ReviewStatus.EXCLUDED.value:
-                    authors = st.text_input("Yazarlar", ref.authors or "", key=f"auth_{ref.id}")
+                    authors = st.text_input("Yazarlar", disp_authors or "", key=f"auth_{ref.id}")
                     year = st.number_input(
                         "Yıl", value=int(ref.year or 0), step=1, key=f"year_{ref.id}"
                     )
-                    title = st.text_input("Başlık", ref.title or "", key=f"title_{ref.id}")
+                    title = st.text_input("Başlık", disp_title or "", key=f"title_{ref.id}")
                     doi = st.text_input("DOI", ref.doi_normalized or "", key=f"doi_{ref.id}")
                     col1, col2, col3 = st.columns(3)
                     if col1.button("Düzeltmeyi Kaydet", key=f"save_{ref.id}"):
@@ -137,14 +151,22 @@ def render() -> None:
         if not cites:
             st.info("Atıf bulunamadı.")
         for cite in cites:
-            st.write(
-                f"- `{cite.cited_text}` — sayfa {cite.page_number or '—'} — "
-                f"**{MATCH_LABELS_TR.get(cite.match_status, cite.match_status)}**"
+            from pages._theme import MATCH_COLORS, badge
+
+            # Stored cited_text may predate glyph repair: repair on display.
+            display_text = repair_reference_text(cite.cited_text) or cite.cited_text
+            st.markdown(
+                f"- `{display_text}` — sayfa {cite.page_number or '—'} — "
+                + badge(
+                    MATCH_LABELS_TR.get(cite.match_status, cite.match_status),
+                    MATCH_COLORS.get(cite.match_status, "#64748B"),
+                ),
+                unsafe_allow_html=True,
             )
             if cite.match_status == "uncertain" and cite.candidates:
                 options = {
                     cand.reference_id: (
-                        f"{cand.reference.raw_text[:80]} (aday puanı: {cand.score})"
+                        f"{(repair_reference_text(cand.reference.raw_text) or '')[:80]} (aday puanı: {cand.score})"
                         if cand.reference
                         else str(cand.reference_id)
                     )

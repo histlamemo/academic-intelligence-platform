@@ -297,8 +297,10 @@ def persist_references(session: Session, document_id: int, extracted: list[Extra
 
 def extract_and_persist(session: Session, document_id: int) -> list[ExtractedReference]:
     """Load document pages, extract, persist (respecting manual protection)."""
+    from aip.documents.extractor import repair_extracted_text
+
     pages = [
-        (p.page_number, p.extracted_text)
+        (p.page_number, repair_extracted_text(p.extracted_text or ""))
         for p in session.scalars(
             select(models.DocumentPage)
             .where(models.DocumentPage.document_id == document_id)

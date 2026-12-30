@@ -5,9 +5,12 @@ Local, AI-assisted academic research, analysis, and auditing platform
 explainable Academic Reliability and Risk Map driven by stored,
 evidence-based findings — never by LLM-invented scores.
 
-Stage 2 (current): project skeleton, database models, shared Finding
-contract, tested risk-scoring foundation, Streamlit navigation shell,
-local Git. Feature modules are intentionally not implemented yet.
+Stages 1-5 complete (see ROADMAP.md): PDF ingestion/extraction,
+literature search (OpenAlex/Crossref), reference/citation audit with
+DOI verification, APA subset checks, explainable risk scoring,
+document-structure analysis, and the full Turkish Streamlit UI.
+Next: Stage 6 Alpha freeze. AI analysis remains a disabled protocol
+(disabled by design in Alpha).
 
 ## Setup (Windows, PowerShell)
 
@@ -31,4 +34,4 @@ streamlit run app.py
 pytest
 ```
 
-See docs/ARCHITECTURE.md for the approved design and stage plan.
+See ROADMAP.md for the authoritative roadmap and docs/ARCHITECTURE.md for the approved design.

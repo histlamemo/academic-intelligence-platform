@@ -43,6 +43,30 @@ def _doc_with_body(session, body: str, sha="1" * 64):
     return doc
 
 
+def test_stored_damaged_citation_migrates_without_duplication(db_session):
+    """Rows stored before glyph repair hold damaged cited_text.
+
+    persist_citations must match them by repaired identity, migrate
+    the stored text, and never create a duplicate row (owner UAT:
+    '(Laup6̃chler et al. 2023)' still showed damaged in citation list).
+    """
+    damaged_body = "Text (Laup6̃chler et al., 2023) and (Smith, 2020)."
+    doc = _doc_with_body(db_session, damaged_body, sha="7" * 64)
+    _ref(db_session, doc.id, "Smith, J.", 2020)
+    db_session.commit()
+
+    persist_citations(db_session, doc.id)
+    db_session.commit()
+    first_count = db_session.query(Citation).count()
+    texts = {c.cited_text for c in db_session.query(Citation).all()}
+    assert any("Laupichler" in t for t in texts), texts
+
+    # Second run: still the same rows (no duplicates from identity drift)
+    persist_citations(db_session, doc.id)
+    db_session.commit()
+    assert db_session.query(Citation).count() == first_count
+
+
 def test_exact_surname_and_year_matches(db_session):
     doc = _doc_with_body(db_session, "Text (Smith, 2020).")
     ref = _ref(db_session, doc.id, "Smith, J.", 2020)

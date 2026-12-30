@@ -240,31 +240,9 @@ Prioritize a reliable, demonstrable Alpha version over a large number of incompl
 
 
 
-We are currently in \*\*Stage 1: Architecture and Project Planning\*\*.
+Stages 1-5 are complete (Stage 5 delivered within Stage 4 UI/e2e work). See ROADMAP.md, the authoritative roadmap. Next: Stage 6 (Alpha freeze). The parallel "Milestone 3-5" document-intelligence series is subsumed under Stages 3-4; see ROADMAP.md.
 
 
 
-The immediate task is to:
-
-\- Inspect the selected project directory.
-
-\- Propose the project structure.
-
-\- Design the initial database entities and relationships.
-
-\- Define module communication.
-
-\- Plan Streamlit navigation.
-
-\- Identify dependencies and technical risks.
-
-\- Prepare a realistic Alpha development roadmap.
-
-
-
-\*\*Do not create project files, install packages, or implement code yet.\*\*
-
-
-
-First submit the architecture proposal for review. Wait for the user's approval before proceeding.
+The immediate task is Stage 6 (Alpha freeze) planning. See ROADMAP.md for the authoritative roadmap, current position, and next milestone. Do not create project files or implement code without explicit owner approval.
 

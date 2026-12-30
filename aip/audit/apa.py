@@ -89,6 +89,10 @@ def _finding(
     reference_id: int | None = None,
     suggestion: str | None = None,
 ) -> Finding:
+    # Evidence/suggestion may contain stored glyph damage; repair at
+    # production so NEW findings are clean regardless of input age.
+    from aip.documents.extractor import repair_extracted_text
+
     return Finding(
         module="apa_audit",
         category=category,
@@ -96,8 +100,8 @@ def _finding(
         explanation=explanation,
         unit_type="reference" if category == "apa_reference_format" else "rule",
         unit_key=unit_key,
-        evidence_text=evidence,
-        suggestion=suggestion,
+        evidence_text=repair_extracted_text(evidence),
+        suggestion=repair_extracted_text(suggestion) if suggestion else suggestion,
         reference_id=reference_id,
     )
 

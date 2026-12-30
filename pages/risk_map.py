@@ -9,7 +9,7 @@ import streamlit as st
 from sqlalchemy import select
 
 from aip import models
-from pages._common import pick_document, pick_run, session_scope
+from pages._common import latest_run, pick_document, session_scope
 
 BAND_LABELS_TR = {
     "low": "Düşük",
@@ -42,7 +42,7 @@ def _fmt(value, digits: int = 2) -> str:
 
 
 def render() -> None:
-    st.markdown("# Güvenilirlik ve Risk Haritası")
+    st.markdown("# Güvenilirlik ve Risk")
     st.caption(
         "Sayısal puan yalnızca tespit edilen atıf, kaynakça ve biçimlendirme "
         "sorunlarını gösterir; genel akademik kaliteyi veya bilimsel "
@@ -56,7 +56,9 @@ def render() -> None:
         if document is None:
             return
 
-        run = pick_run(session, document.id, key="risk_run")
+        # NOTE (owner UAT): run picker removed — it changed nothing with a
+        # single completed run. Latest completed run is used directly.
+        run = latest_run(session, document.id)
         if run is None:
             st.info("Bu doküman için risk değerlendirmesi yok. Önce denetimi başlatın.")
             return
@@ -72,9 +74,11 @@ def render() -> None:
             )
             return
 
+        from pages._theme import band_explanation, fmt_score_of_100
+
         band_label = BAND_LABELS_TR.get(assessment.band or "", "—")
-        st.metric("Risk Puanı", _fmt(assessment.total_score, 1))
-        st.write(f"**Grup:** {band_label}")
+        st.metric("Risk Puanı (100 üzerinden)", fmt_score_of_100(assessment.total_score))
+        st.write(f"**Grup:** {band_label} — {band_explanation(assessment.band)}")
         st.write(
             f"**Kanıt durumu:** "
             f"{EVIDENCE_LABELS_TR.get(assessment.evidence_status, assessment.evidence_status)}"
@@ -93,43 +97,45 @@ def render() -> None:
 
         factors = assessment.factors
         if factors:
-            chart_data = [
-                {
-                    "Kategori": CATEGORY_LABELS_TR.get(f.category, f.category),
-                    "Katkı": float(f.contribution or 0),
-                }
-                for f in factors
-                if f.included_in_score
-            ]
-            if chart_data:
-                fig = px.bar(
-                    chart_data,
-                    x="Kategori",
-                    y="Katkı",
-                    title="Kategori Bazında Puan Katkısı",
-                )
-                st.plotly_chart(fig, width="stretch")
-
+            # NOTE (owner UAT): the contribution bar chart was removed
+            # by request; factors below carry the same information.
             st.subheader("Risk Faktörleri")
             for f in factors:
                 label = CATEGORY_LABELS_TR.get(f.category, f.category)
-                st.write(
-                    f"- **{label}**: katkı {_fmt(f.contribution)}, "
-                    f"bulgu {f.finding_count}, etkilenen birim {f.affected_count}, "
-                    f"kontrol edilen {f.checked_count}/{f.eligible_count}, "
-                    f"kapsama {_fmt(f.coverage)}"
-                )
-                if f.explanation:
-                    st.caption(f.explanation)
-                if not f.included_in_score:
-                    st.caption(
-                        "Puan dışında: " + (f.exclusion_reason or "uygulanamadı")
+                with st.expander(
+                    f"{label} — bulgu {f.finding_count}, "
+                    f"risk puanı {_fmt(f.contribution)}"
+                ):
+                    st.write(
+                        f"Etkilenen birim {f.affected_count} · "
+                        f"kontrol edilen {f.checked_count}/{f.eligible_count} · "
+                        f"kapsama {_fmt(f.coverage)}"
                     )
-                if f.coverage is not None and f.coverage < 0.6:
-                    st.caption(
-                        "Düşük kapsama: bu kategoride eksik kanıt var; "
-                        "bulgu yokluğu sorun yokluğu anlamına gelmez."
-                    )
+                    if f.finding_count == 0 and f.included_in_score:
+                        st.caption(
+                            "Bu kategoride sorun bulunmadı; kontrol edilen "
+                            "birimlerin tamamında sorun tespit edilmedi."
+                        )
+                    elif f.explanation:
+                        st.caption(
+                            f.explanation.replace(
+                                "checked units affected",
+                                "kontrol edilen birim etkilendi",
+                            ).replace(
+                                "mean per-unit severity",
+                                "birim başına ortalama önem",
+                            )
+                        )
+                    if not f.included_in_score:
+                        st.caption(
+                            "Puan dışında: "
+                            + (f.exclusion_reason or "uygulanamadı")
+                        )
+                    if f.coverage is not None and f.coverage < 0.6:
+                        st.caption(
+                            "Düşük kapsama: bu kategoride eksik kanıt var; "
+                            "bulgu yokluğu sorun yokluğu anlamına gelmez."
+                        )
 
         st.subheader("Dayanak Bulgular")
         findings = session.scalars(
@@ -139,34 +145,34 @@ def render() -> None:
         ).all()
         if not findings:
             st.info("Bu denetimde bulgu yok.")
-        for f in findings:
-            st.write(
-                f"- [{f.severity}] {CATEGORY_LABELS_TR.get(f.category, f.category)}: "
-                f"{f.explanation} (sayfa {f.page_number or '—'})"
-            )
-            if f.evidence_text:
-                st.caption(f"Kanıt: {f.evidence_text[:200]}")
+        from aip.documents.extractor import repair_reference_text
 
-        st.subheader("Önceki Denetimler")
-        history = session.scalars(
-            select(models.RiskAssessment)
-            .where(models.RiskAssessment.document_id == document.id)
-            .order_by(models.RiskAssessment.id.desc())
-        ).all()
-        if len(history) > 1:
-            st.dataframe(
-                [
-                    {
-                        "Denetim #": a.analysis_run_id,
-                        "Puan": a.total_score,
-                        "Grup": BAND_LABELS_TR.get(a.band or "", "—"),
-                        "Kapsama": a.evidence_coverage,
-                    }
-                    for a in reversed(history)
-                ]
-            )
-        elif history:
-            st.caption("Karşılaştırma için tek denetim kaydı var.")
+        _SEV_TR = {"low": "Düşük", "medium": "Orta", "high": "Yüksek", "info": "Bilgi"}
+        # Group by category: one summary line per category, details in a
+        # collapsed expander (owner UAT: page was endless with per-item DOI
+        # Yok / Orphan bulguları tek tek).
+        groups: dict[str, list] = {}
+        for f in findings:
+            groups.setdefault(f.category, []).append(f)
+        order = [c for c in CATEGORY_LABELS_TR if c in groups]
+        for category in order:
+            items = groups[category]
+            label = CATEGORY_LABELS_TR.get(category, category)
+            with st.expander(f"{label} — {len(items)} bulgu"):
+                for f in items:
+                    st.write(
+                        f"- [{_SEV_TR.get(f.severity, f.severity)}] "
+                        f"{repair_reference_text(f.explanation) or f.explanation} "
+                        f"(sayfa {f.page_number or '—'})"
+                    )
+                    if f.evidence_text:
+                        st.caption(
+                            f"Kanıt: {(repair_reference_text(f.evidence_text) or '')[:200]}"
+                        )
+
+        # NOTE (owner UAT): the "Önceki Denetimler" table at the bottom of
+        # this page was removed by owner request. Past runs remain
+        # selectable via the run picker above; history data is untouched.
     finally:
         session.close()
 

@@ -8,7 +8,7 @@ to disk and never leaves the machine.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 
 from aip import models
 from aip.documents import extractor
+from aip.documents.structure import DocumentStructure, analyze_structure
 
 
 @dataclass
@@ -26,6 +27,10 @@ class IngestResult:
     page_count: int
     skipped_pages: list[int]
     dois: list[str]
+    title: str | None = None
+    author: str | None = None
+    headings: list = field(default_factory=list)
+    structure: DocumentStructure | None = None
 
 
 def sha256_hex(data: bytes) -> str:
@@ -46,10 +51,13 @@ def ingest_upload(
     if existing is not None:
         from aip.doi import unique_dois
 
-        all_text = "\n".join(
-            p.extracted_text
-            for p in sorted(existing.pages, key=lambda p: p.page_number)
-        )
+        ordered_pages = sorted(existing.pages, key=lambda p: p.page_number)
+        all_text = "\n".join(p.extracted_text for p in ordered_pages)
+        # Structure is compute-on-read from persisted pages (no schema
+        # change); present for both new and idempotent return paths.
+        structure = None
+        if existing.status == "ready":
+            structure = analyze_structure(ordered_pages)
         return IngestResult(
             document=existing,
             is_new=False,
@@ -57,6 +65,7 @@ def ingest_upload(
             page_count=existing.page_count,
             skipped_pages=[],
             dois=unique_dois(all_text),
+            structure=structure,
         )
 
     extraction = extractor.extract_pdf(data)  # may raise PdfExtractionError
@@ -78,8 +87,14 @@ def ingest_upload(
         )
         if existing is None:
             raise
+        race_structure = None
+        if existing.status == "ready":
+            race_structure = analyze_structure(
+                sorted(existing.pages, key=lambda p: p.page_number)
+            )
         return IngestResult(existing, False, existing.status,
-                            existing.page_count, [], [])
+                            existing.page_count, [], [],
+                            structure=race_structure)
 
     for page in extraction.pages:
         session.add(
@@ -96,6 +111,13 @@ def ingest_upload(
     from aip.doi import unique_dois
 
     all_text = "\n".join(p.text for p in extraction.pages)
+    structure = None
+    if extraction.status == "ready":
+        structure = analyze_structure(
+            extraction.pages,
+            metadata_title=extraction.metadata_title,
+            metadata_author=extraction.metadata_author,
+        )
     return IngestResult(
         document=document,
         is_new=True,
@@ -103,4 +125,8 @@ def ingest_upload(
         page_count=extraction.page_count,
         skipped_pages=extraction.skipped_pages,
         dois=unique_dois(all_text),
+        title=extraction.metadata_title,
+        author=extraction.metadata_author,
+        headings=list(extraction.headings),
+        structure=structure,
     )

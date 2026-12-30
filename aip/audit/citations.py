@@ -130,7 +130,12 @@ def extract_citations(pages: list[tuple[int, str]]) -> list[ExtractedCitation]:
 def _reference_surname(reference: models.Reference) -> str | None:
     if not reference.authors:
         return None
-    first = _first_surname(reference.authors.split(";")[0])
+    # Stored author text may predate extraction repair; repair on read
+    # so matching works for previously ingested documents too.
+    from aip.documents.extractor import repair_reference_text
+
+    repaired = repair_reference_text(reference.authors) or reference.authors
+    first = _first_surname(repaired.split(";")[0])
     return first
 
 
@@ -184,8 +189,10 @@ def persist_citations(session: Session, document_id: int) -> int:
     (duplicates by (citation, reference, method) are avoided).
     Returns number of newly inserted citation rows.
     """
+    from aip.documents.extractor import repair_extracted_text
+
     pages = [
-        (p.page_number, p.extracted_text)
+        (p.page_number, repair_extracted_text(p.extracted_text or ""))
         for p in session.scalars(
             select(models.DocumentPage)
             .where(models.DocumentPage.document_id == document_id)
@@ -203,7 +210,13 @@ def persist_citations(session: Session, document_id: int) -> int:
     ).all()
     for _c in existing_citations:
         _ = _c.candidates  # populate relationship in one pass
-    existing = {(c.cited_text, c.page_number): c for c in existing_citations}
+    # Identity keys must use REPAIRED text: rows stored before glyph
+    # repair hold damaged cited_text and would never match a fresh
+    # extraction, duplicating citations on every rerun.
+    existing = {
+        (repair_extracted_text(c.cited_text or ""), c.page_number): c
+        for c in existing_citations
+    }
 
     inserted = 0
     for item in extracted:
@@ -226,8 +239,12 @@ def persist_citations(session: Session, document_id: int) -> int:
             models.MatchStatus.MANUALLY_VERIFIED.value,
             models.MatchStatus.MANUALLY_REJECTED.value,
         ):
-            continue  # user-owned decision: never overwrite
+            # Decision stays untouched; only migrate the stored text to
+            # its repaired identity so future runs keep matching this row.
+            row.cited_text = item.cited_text
+            continue
         else:
+            row.cited_text = item.cited_text  # migrate damaged -> repaired
             row.match_status = status
             row.match_method = "author_year" if status != models.MatchStatus.UNMATCHED.value else None
             row.match_confidence = candidates[0][1] if candidates else None

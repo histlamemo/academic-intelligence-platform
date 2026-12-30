@@ -44,9 +44,14 @@ source is fabricated.
 
 ## Stages
 
-- Stage 2 (current): skeleton, DB models, schemas/findings, risk
-  foundation, Streamlit shell, tests, local git.
-- Stage 3: PDF extraction + literature clients.
-- Stage 4: reference parsing/review, citation matching, APA subset.
-- Stage 5: Risk Map page + end-to-end.
+Authoritative status lives in ROADMAP.md. Summary:
+
+- Stage 2: skeleton, DB models, schemas/findings, risk foundation,
+  Streamlit shell, tests, local git. (Complete)
+- Stage 3: PDF extraction + literature clients. (Complete)
+- Stage 4: reference parsing/review, citation matching, APA subset,
+  DOI verification, audit orchestration, UI. (Complete)
+- Stage 5: Risk Map page + end-to-end validation. (Complete — delivered
+  within Stage 4 UI/e2e work)
 - Stage 6: freeze/tests (Jan 6–8), Alpha Jan 8, final Jan 11, demo Jan 12.
+  (Not started — next milestone)

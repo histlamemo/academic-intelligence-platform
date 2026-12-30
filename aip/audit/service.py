@@ -274,8 +274,10 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
         # Use flush-only variants so the whole run stays atomic:
         # extract_and_persist/verify_document commit internally and
         # must not be used here.
+        from aip.documents.extractor import repair_extracted_text
+
         pages = [
-            (p.page_number, p.extracted_text)
+            (p.page_number, repair_extracted_text(p.extracted_text or ""))
             for p in session.scalars(
                 select(models.DocumentPage)
                 .where(models.DocumentPage.document_id == document_id)
@@ -316,6 +318,18 @@ def run_audit(session: Session, document_id: int) -> AuditResult:
         # 5) remaining deterministic findings
         extra = _extra_findings(document_id, refs, cites, outcomes)
         all_findings = apa_findings + extra
+
+        # Glyph repair at the persistence boundary: EVERY finding's
+        # evidence/explanation is repaired here, so no consumer (APA
+        # page, Risk page, future exports) can ever receive damaged
+        # text from a new run, whatever the stored reference state.
+        from aip.documents.extractor import repair_extracted_text
+
+        for _f in all_findings:
+            _f.evidence_text = repair_extracted_text(_f.evidence_text or "")
+            _f.explanation = repair_extracted_text(_f.explanation or "")
+            if _f.suggestion:
+                _f.suggestion = repair_extracted_text(_f.suggestion)
 
         # Category guard: only the eight approved categories may be stored.
         allowed = set(SCORING_CONFIG["weights"].keys())

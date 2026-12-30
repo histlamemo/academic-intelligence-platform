@@ -43,19 +43,57 @@ def list_documents(session: Session) -> list[models.Document]:
     ).all()
 
 
+DOC_PLACEHOLDER_LABEL = "Bir doküman seçin…"
+_DOC_PLACEHOLDER = DOC_PLACEHOLDER_LABEL  # backward-compatible alias
+
+
 def pick_document(session: Session, key: str = "audit_document") -> models.Document | None:
-    """Document picker shared by audit pages. Returns None on empty DB."""
+    """Explicit-selection picker — single source of truth (Phase 3 rule).
+
+    Widget values are the exact option labels ("filename (#id)"), mapped
+    back to documents by an exact label->document dict built from stable
+    IDs in the same render. The placeholder label is never a valid
+    document. State is initialized once; a stale/deleted selection
+    resets to the placeholder and shows the empty state — never stale
+    data from another document. Nothing is auto-selected.
+
+    NOTE: no format_func is used. AppTest exposes formatted labels as
+    option values, so raw-ID options + format_func made programmatic
+    selection (tests) write values the widget then discarded.
+    """
     documents = list_documents(session)
     if not documents:
+        st.session_state[key] = DOC_PLACEHOLDER_LABEL
         st.info(
-            "Henüz doküman yok. Önce 'Doküman Analizi' sayfasından bir PDF yükleyin."
+            "Henüz doküman yok. Önce 'Dokümanlar' sayfasından bir PDF yükleyin."
         )
         return None
-    labels = {d.id: f"{d.filename} (#{d.id})" for d in documents}
-    chosen_id = st.selectbox(
-        "Doküman seçin", list(labels.keys()), format_func=lambda i: labels[i], key=key
+
+    # Display labels are filename-only (owner UAT: no #id suffix).
+    # Uniqueness within this render is preserved by the dict keyed on
+    # the label; if two uploads share a filename, the later one wins
+    # the label slot — acceptable for a local single-user picker.
+    by_label = {d.filename: d for d in documents}
+    options = [DOC_PLACEHOLDER_LABEL, *by_label.keys()]
+
+    if key not in st.session_state or st.session_state[key] not in options:
+        # Initial state, or stale/deleted selection: reset to placeholder.
+        st.session_state[key] = DOC_PLACEHOLDER_LABEL
+
+    chosen_label = st.selectbox(
+        "Doküman seçin",
+        options,
+        key=key,
     )
-    return next(d for d in documents if d.id == chosen_id)
+    if chosen_label == DOC_PLACEHOLDER_LABEL or chosen_label not in by_label:
+        from pages._theme import empty_state
+
+        empty_state(
+            "Analize başlamak için bir doküman seçin.",
+            "Seçim yaptıktan sonra kaynakça, atıflar ve bulgular burada görünecektir.",
+        )
+        return None
+    return by_label[chosen_label]
 
 
 def latest_run(session: Session, document_id: int) -> models.AnalysisRun | None:
@@ -90,17 +128,19 @@ def pick_run(
     runs = completed_runs(session, document_id)
     if not runs:
         return None
-    labels = {
-        r.id: f"Denetim #{r.id} — {r.finished_at.strftime('%d.%m.%Y %H:%M') if r.finished_at else 'tarihsiz'}"
+    by_label = {
+        f"Denetim #{r.id} — {r.finished_at.strftime('%d.%m.%Y %H:%M') if r.finished_at else 'tarihsiz'}": r
         for r in runs
     }
-    chosen_id = st.selectbox(
+    if key not in st.session_state or st.session_state[key] not in by_label:
+        # Stale run selection (e.g. switched documents): reset to latest.
+        st.session_state[key] = next(iter(by_label))
+    chosen_label = st.selectbox(
         "Denetim seçin",
-        list(labels.keys()),
-        format_func=lambda i: labels[i],
+        list(by_label.keys()),
         key=key,
     )
-    return next(r for r in runs if r.id == chosen_id)
+    return by_label[chosen_label]
 
 
 def latest_assessment(
